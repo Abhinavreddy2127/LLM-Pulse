@@ -1,0 +1,46 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Virtual environments
+venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# macOS files
+.DS_Store
+
+# IDE settings
+.vscode/
+
+# Private application logs
+data/live_logs.csv
+data/image_logs.csv
+
+# Generated images
+generated_images/
+test_image.png
+
+# Local models
+models/
+.cache/
+
+# Backup files
+app_backup.py
+app_legacy.py
+navigation_test.py
+
+# Temporary testing files
+check_models.py
+test_image.py
+test_local_image.py
+
+# Streamlit secrets
+.streamlit/secrets.toml
+.agents/
+test_local_generated.png
