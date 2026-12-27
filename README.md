@@ -304,3 +304,7 @@ Developed as an AI, Data Science, Machine Learning and DevOps portfolio project.
 ## 🎯 Project Objective
 
 To demonstrate how artificial intelligence, machine learning, predictive analytics and modern observability tools can be integrated to monitor and improve LLM-based applications.
+
+## 🌐 Live Demo
+
+[Launch LLM Pulse](https://llm-pulse-abhi.streamlit.app)
