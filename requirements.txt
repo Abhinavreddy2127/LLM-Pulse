@@ -12,9 +12,3 @@ streamlit-autorefresh
 pillow
 requests
 psutil
-torch
-torchvision
-diffusers
-transformers
-accelerate
-safetensors

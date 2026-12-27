@@ -1,44 +1,71 @@
-
-import os
-import io
 import streamlit as st
-import pandas as pd
-import plotly.express as px
-from local_image_api import generate_local_image, SAFE_PROMPTS
-from llm_api import generate_response
-from image_api import generate_image, analyze_image
-from image_search import search_images
-from logger import log_request, log_image_request
-from database import fetch_image_logs
+import time
+import hmac
 
-st.title("AI Playground")
-st.caption("Multimodal AI interaction and performance monitoring")
+from google import genai
+from google.genai import types
 
-# LIVE GEMINI CHATBOT
-# ==========================================
+from cloud_config import ENABLE_LIVE_AI
+
+
+st.title("🤖 AI Playground")
+st.caption("LLM Pulse — Cloud AI Playground")
 
 
 # ==========================================
-# MULTIMODAL AI CHATBOT
+# ACCESS CONTROL
 # ==========================================
 
-st.header("Multimodal AI Playground")
+if not ENABLE_LIVE_AI:
+    st.info("Live AI is currently disabled.")
+    st.stop()
+
+try:
+    api_key = st.secrets["GEMINI_API_KEY"]
+    model = st.secrets["GEMINI_MODEL"]
+    demo_password = st.secrets["DEMO_PASSWORD"]
+
+    if not api_key or not demo_password:
+        raise ValueError("Missing configuration")
+
+except Exception:
+    st.info("Live AI has not been configured.")
+    st.stop()
+
+password = st.text_input(
+    "Demo access password",
+    type="password"
+)
+
+if not hmac.compare_digest(password, demo_password):
+    st.info("Authorized access is required for live AI.")
+    st.stop()
+
+
+# ==========================================
+# AI MODES
+# ==========================================
 
 mode = st.radio(
     "Select AI Mode",
     [
         "Text Chat",
-        "Image Generation",
-        "Text + Images",
-        "Image Analysis"
+        "Image Analysis",
+        "Image Generation"
     ],
     horizontal=True
 )
 
+if mode == "Image Generation":
+    st.info(
+        "Local Stable Diffusion requires Apple MPS "
+        "and is available in the native version."
+    )
+    st.stop()
+
 prompt = st.text_area(
     "Enter your prompt",
-    placeholder="Ask me anything...",
-    key=f"prompt_{mode}"
+    max_chars=2000
 )
 
 uploaded_file = None
@@ -50,362 +77,121 @@ if mode == "Image Analysis":
         type=["png", "jpg", "jpeg"]
     )
 
-    if uploaded_file is not None:
+    if uploaded_file:
 
-        st.image(
-            uploaded_file,
-            caption="Uploaded Image",
-            width=350
-        )
+        if uploaded_file.size > 5 * 1024 * 1024:
+            st.error("Maximum image size is 5 MB.")
+            st.stop()
 
-        st.caption(
-            "Only upload images you have permission "
-            "to share with the API provider."
-        )
-
-if mode == "Image Generation":
-
-    st.caption(
-        "Image generation may incur API charges."
-    )
-
-if st.button("Generate Response"):
-
-    if not prompt.strip():
-
-        st.warning("Please enter a prompt.")
-
-    elif mode == "Image Analysis" and uploaded_file is None:
-
-        st.warning("Please upload an image.")
-
-    elif (
-        uploaded_file is not None
-        and uploaded_file.size > 10 * 1024 * 1024
-    ):
-
-        st.warning("Please upload an image below 10 MB.")
-
-    else:
-
-        with st.spinner("Processing your request..."):
-
-            related_images = []
-
-            if mode == "Text Chat":
-
-                result = generate_response(prompt)
-
-                record = log_request(result)
-
-            elif mode == "Image Generation":
-
-                result = generate_image(prompt)
-
-                record = log_image_request(result)
-
-            elif mode == "Text + Images":
-
-                result = generate_response(prompt)
-
-                record = log_request(result)
-
-                if result["status"] == "Success":
-
-                    related_images = search_images(prompt)
-
-            elif mode == "Image Analysis":
-
-                result = analyze_image(
-                    prompt,
-                    uploaded_file
-                )
-
-                record = log_request(result)
-
-            st.session_state["multi_result"] = {
-                "mode": mode,
-                "result": result,
-                "record": record,
-                "related_images": related_images
-            }
+        st.image(uploaded_file, width=350)
 
 
 # ==========================================
-# DISPLAY AI RESPONSE
+# REQUEST LIMITS
 # ==========================================
 
-saved = st.session_state.get("multi_result")
+if "last_request" not in st.session_state:
+    st.session_state.last_request = 0
 
-if saved and saved["mode"] == mode:
-
-    result = saved["result"]
-
-    record = saved["record"]
-
-    if result["status"] == "Success":
-
-        st.success("Request completed successfully!")
-
-        if result.get("response"):
-
-            st.subheader("AI Response")
-
-            st.write(result["response"])
-
-        # Display generated images
-
-        if mode == "Image Generation":
-
-            st.subheader("AI Generated Images")
-
-            for index, image in enumerate(
-                result["images"]
-            ):
-
-                st.image(
-                    image,
-                    width="stretch"
-                )
-
-                import io
-
-                buffer = io.BytesIO()
-
-                image.save(buffer, format="PNG")
-
-                st.download_button(
-                    label=f"Download Image {index + 1}",
-                    data=buffer.getvalue(),
-                    file_name=f"generated_{index + 1}.png",
-                    mime="image/png",
-                    key=f"image_download_{index}"
-                )
-
-            g1, g2 = st.columns(2)
-
-            g1.metric(
-                "Images Generated",
-                len(result["images"])
-            )
-
-            g2.metric(
-                "Generation Time",
-                f"{result['latency']:.3f} s"
-            )
-
-        # Display text request metrics
-
-        else:
-
-            l1, l2, l3, l4 = st.columns(4)
-
-            l1.metric(
-                "Input Tokens",
-                result["input_tokens"]
-            )
-
-            l2.metric(
-                "Output Tokens",
-                result["output_tokens"]
-            )
-
-            l3.metric(
-                "Response Time",
-                f"{result['latency']:.3f} s"
-            )
-
-            l4.metric(
-                "Estimated Cost",
-                f"${record['cost']:.6f}"
-            )
-
-        # Display relevant images
-
-        if mode == "Text + Images":
-
-            st.subheader("Related Images")
-
-            images = saved["related_images"]
-
-            if images:
-
-                columns = st.columns(len(images))
-
-                for column, image in zip(columns, images):
-
-                    with column:
-
-                        st.image(
-                            image["image_url"],
-                            caption=image["title"],
-                            width="stretch"
-                        )
-
-                        if image["source"]:
-
-                            st.link_button(
-                                "View Source",
-                                image["source"]
-                            )
-
-            else:
-
-                st.info("No relevant images found.")
-
-    else:
-
-        st.error(
-            "Request failed: " + result["error"]
-        )
-
-
-# ==========================================
-# IMAGE GENERATION ANALYTICS
-# ==========================================
-
-try:
-    image_df = fetch_image_logs()
-    image_source = "PostgreSQL"
-except Exception:
-    image_df = pd.DataFrame()
-    image_source = "Unavailable"
-    if os.path.exists("data/image_logs.csv"):
-        image_df = pd.read_csv("data/image_logs.csv")
-        image_source = "CSV backup"
-
-if not image_df.empty:
-    with st.expander("Image Generation Analytics"):
-        st.caption(f"Data source: {image_source}")
-
-        i1, i2, i3, i4 = st.columns(4)
-
-        i1.metric(
-            "Image Requests",
-            len(image_df)
-        )
-
-        i2.metric(
-            "Images Generated",
-            image_df["images_generated"].sum()
-        )
-
-        i3.metric(
-            "Average Latency",
-            f"{image_df['latency'].mean():.2f} s"
-        )
-
-        success = (
-            image_df["status"] == "Success"
-        ).mean() * 100
-
-        i4.metric(
-            "Success Rate",
-            f"{success:.2f}%"
-        )
-
-        image_chart = px.bar(
-            image_df,
-            x="timestamp",
-            y="latency",
-            color="status",
-            title="Image Generation Performance"
-        )
-
-        st.plotly_chart(
-            image_chart,
-            width="stretch"
-        )
-
-        st.dataframe(
-            image_df,
-            width="stretch"
-        )
-
-        st.download_button(
-            "Download Image Analytics",
-            image_df.to_csv(index=False),
-            file_name="image_report.csv",
-            mime="text/csv"
-        )
-
-st.divider()
-
-# ==========================================
-st.divider()
-
-st.header("Local AI Image Generator")
+if "request_count" not in st.session_state:
+    st.session_state.request_count = 0
 
 st.caption(
-    "Generate images using Stable Diffusion "
-    "and Apple MPS acceleration."
+    f"Session requests: "
+    f"{st.session_state.request_count}/10"
 )
 
-subject = st.selectbox(
-    "Select image subject",
-    list(SAFE_PROMPTS.keys())
-)
 
-st.caption(SAFE_PROMPTS[subject])
+# ==========================================
+# GENERATE RESPONSE
+# ==========================================
 
-if st.button("Generate Local Image", key="local_generate"):
+if st.button("Generate Response", type="primary"):
 
-    with st.spinner("Generating your image..."):
+    if not prompt.strip():
+        st.warning("Please enter a prompt.")
+        st.stop()
 
-        result = generate_local_image(subject)
+    if mode == "Image Analysis" and uploaded_file is None:
+        st.warning("Please upload an image.")
+        st.stop()
 
-        record = log_image_request(result)
+    if st.session_state.request_count >= 10:
+        st.warning("Session request limit reached.")
+        st.stop()
 
-        st.session_state["local_image_result"] = result
+    if time.time() - st.session_state.last_request < 15:
+        st.warning("Please wait 15 seconds between requests.")
+        st.stop()
 
+    st.session_state.last_request = time.time()
+    st.session_state.request_count += 1
 
-if "local_image_result" in st.session_state:
+    try:
 
-    result = st.session_state["local_image_result"]
+        client = genai.Client(api_key=api_key)
 
-    if result["status"] == "Success":
+        start = time.perf_counter()
 
-        st.success("Image generated successfully!")
+        contents = prompt
 
-        for index, image in enumerate(result["images"]):
+        if mode == "Image Analysis":
 
-            st.image(
-                image,
-                caption="AI Generated Image"
+            image_part = types.Part.from_bytes(
+                data=uploaded_file.getvalue(),
+                mime_type=uploaded_file.type
             )
 
-            buffer = io.BytesIO()
-            image.save(buffer, format="PNG")
+            contents = [prompt, image_part]
 
-            st.download_button(
-                label="Download Image",
-                data=buffer.getvalue(),
-                file_name=f"generated_{index}.png",
-                mime="image/png",
-                key=f"local_download_{index}"
+        with st.spinner("Generating AI response..."):
+
+            response = client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    max_output_tokens=1024
+                )
             )
 
-        col1, col2, col3 = st.columns(3)
-
-        col1.metric(
-            "Generation Time",
-            f"{result['latency']} s"
+        latency = round(
+            time.perf_counter() - start, 3
         )
 
-        col2.metric(
-            "Images Generated",
-            len(result["images"])
+        usage = response.usage_metadata
+
+        input_tokens = getattr(
+            usage, "prompt_token_count", 0
+        ) or 0
+
+        output_tokens = getattr(
+            usage, "candidates_token_count", 0
+        ) or 0
+
+        total_tokens = getattr(
+            usage, "total_token_count", 0
+        ) or input_tokens + output_tokens
+
+        st.subheader("AI Response")
+
+        st.write(
+            response.text or "No text response returned."
         )
 
-        col3.metric(
-            "API Usage Cost",
-            "$0.00"
-        )
+        st.divider()
 
-        st.caption(
-            "Local computation still consumes electricity."
-        )
+        st.subheader("Request Analytics")
 
-    else:
+        a, b, c, d = st.columns(4)
 
-        st.error(result["error"])
+        a.metric("Latency", f"{latency} s")
+        b.metric("Input Tokens", input_tokens)
+        c.metric("Output Tokens", output_tokens)
+        d.metric("Total Tokens", total_tokens)
+
+    except Exception as error:
+
+        if getattr(error, "code", None) == 429:
+            st.error("API quota exceeded.")
+        else:
+            st.error("AI request failed.")

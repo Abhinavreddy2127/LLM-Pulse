@@ -1,56 +1,29 @@
-import pandas as pd
 import streamlit as st
-
-from database import fetch_llm_logs
+import pandas as pd
+from pathlib import Path
 
 
 def load_data():
 
-    st.sidebar.header("Data Source")
+    st.sidebar.subheader("Data Source")
 
-    data_source = st.sidebar.radio(
-        "Select Data Source",
-        [
-            "Simulated Data",
-            "Live CSV Data",
-            "PostgreSQL Live Data"
-        ],
-        key="shared_data_source"
+    data_source = "Simulated Data"
+
+    st.sidebar.info("Public Cloud Demo")
+
+    data_path = (
+        Path(__file__).resolve().parent
+        / "data"
+        / "llm_logs.csv"
     )
 
     try:
 
-        if data_source == "Simulated Data":
+        df = pd.read_csv(data_path)
 
-            df = pd.read_csv("data/llm_logs.csv")
+    except Exception:
 
-            st.sidebar.info("Simulated dataset")
-
-        elif data_source == "Live CSV Data":
-
-            df = pd.read_csv("data/live_logs.csv")
-
-            st.sidebar.success("Live CSV connected")
-
-        else:
-
-            df = fetch_llm_logs()
-
-            st.sidebar.success("PostgreSQL connected")
-
-    except Exception as error:
-
-        st.error(
-            "Unable to load data: "
-            + type(error).__name__
-        )
-
-        st.stop()
-
-    if df.empty:
-
-        st.warning("No request records available.")
-
+        st.error("Unable to load the simulated dataset.")
         st.stop()
 
     df["timestamp"] = pd.to_datetime(
@@ -60,28 +33,24 @@ def load_data():
 
     df = df.sort_values("timestamp")
 
-    st.sidebar.metric(
-        "Available Records",
-        len(df)
-    )
+    models = sorted(df["model"].dropna().unique())
 
-    models = st.sidebar.multiselect(
+    selected_models = st.sidebar.multiselect(
         "Select Models",
-        df["model"].unique(),
-        default=df["model"].unique(),
-        key=f"shared_models_{data_source}"
+        models,
+        default=models
     )
 
-    df = df[df["model"].isin(models)].copy()
+    df = df[df["model"].isin(selected_models)]
 
     if df.empty:
 
         st.warning("Please select at least one model.")
-
         st.stop()
 
-    if st.sidebar.button("Refresh Data"):
+    st.sidebar.metric("Total Records", len(df))
 
+    if st.sidebar.button("Refresh Data"):
         st.rerun()
 
     return df, data_source
